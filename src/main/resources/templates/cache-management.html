@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cache Management - RKTech</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        .cache-key { font-family: monospace; background: #f8f9fa; padding: 2px 6px; border-radius: 3px; }
+        .cache-value { max-height: 200px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 5px; }
+        .stats-card { transition: transform 0.2s; }
+        .stats-card:hover { transform: translateY(-2px); }
+    </style>
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+        <div class="container">
+            <a class="navbar-brand" href="#">
+                <i class="fas fa-memory me-2"></i>Cache Management
+            </a>
+            <div class="navbar-nav ms-auto">
+                <button class="btn btn-outline-light btn-sm" onclick="refreshAll()">
+                    <i class="fas fa-sync-alt me-1"></i>Refresh
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container mt-4">
+        <!-- Cache Statistics -->
+        <div class="row mb-4">
+            <div class="col-12">
+                <h4><i class="fas fa-chart-line me-2"></i>Cache Statistics</h4>
+            </div>
+        </div>
+        <div class="row mb-4" id="statsContainer">
+            <!-- Stats will be loaded here -->
+        </div>
+
+        <!-- Cache Controls -->
+        <div class="row mb-4">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0"><i class="fas fa-search me-2"></i>Cache Explorer</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-4">
+                                <div class="input-group">
+                                    <input type="text" class="form-control" id="keyPattern" placeholder="Key pattern (e.g., products:*)" value="*">
+                                    <button class="btn btn-primary" onclick="searchKeys()">
+                                        <i class="fas fa-search me-1"></i>Search
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="col-md-8 text-end">
+                                <button class="btn btn-warning" onclick="clearCache()">
+                                    <i class="fas fa-trash-alt me-1"></i>Clear All
+                                </button>
+                                <button class="btn btn-info" onclick="refreshKeys()">
+                                    <i class="fas fa-sync-alt me-1"></i>Refresh Keys
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Cache Keys Table -->
+        <div class="row">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0"><i class="fas fa-key me-2"></i>Cache Keys</h5>
+                        <span class="badge bg-primary" id="keyCount">0 keys</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="table-responsive">
+                            <table class="table table-striped">
+                                <thead>
+                                    <tr>
+                                        <th>Key</th>
+                                        <th>Type</th>
+                                        <th>Size</th>
+                                        <th>TTL</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="keysTableBody">
+                                    <!-- Keys will be loaded here -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Value Modal -->
+    <div class="modal fade" id="valueModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Cache Value</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">Key:</label>
+                        <div class="cache-key" id="modalKey"></div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Type:</label>
+                        <span class="badge bg-info" id="modalType"></span>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Value:</label>
+                        <div class="cache-value" id="modalValue"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="button" class="btn btn-danger" onclick="deleteKeyFromModal()">
+                        <i class="fas fa-trash me-1"></i>Delete Key
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let currentKeyToDelete = '';
+
+        // Load data on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            refreshAll();
+        });
+
+        function refreshAll() {
+            loadStats();
+            loadKeys();
+        }
+
+        function loadStats() {
+            fetch('/cache/stats')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        displayStats(data.stats);
+                    } else {
+                        console.error('Error loading stats:', data.error);
+                    }
+                })
+                .catch(error => console.error('Error loading stats:', error));
+        }
+
+        function displayStats(stats) {
+            const container = document.getElementById('statsContainer');
+            container.innerHTML = `
+                <div class="col-md-3 col-sm-6 mb-3">
+                    <div class="card stats-card bg-primary text-white">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between">
+                                <div>
+                                    <h6 class="card-title">Memory Usage</h6>
+                                    <h4>${stats.used_memory || 'N/A'}</h4>
+                                </div>
+                                <i class="fas fa-memory fa-2x"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-3 col-sm-6 mb-3">
+                    <div class="card stats-card bg-success text-white">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between">
+                                <div>
+                                    <h6 class="card-title">Hit Rate</h6>
+                                    <h4>${stats.hit_rate || '0%'}</h4>
+                                </div>
+                                <i class="fas fa-bullseye fa-2x"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-3 col-sm-6 mb-3">
+                    <div class="card stats-card bg-info text-white">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between">
+                                <div>
+                                    <h6 class="card-title">Connections</h6>
+                                    <h4>${stats.connected_clients || '0'}</h4>
+                                </div>
+                                <i class="fas fa-plug fa-2x"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-3 col-sm-6 mb-3">
+                    <div class="card stats-card bg-warning text-white">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between">
+                                <div>
+                                    <h6 class="card-title">Commands</h6>
+                                    <h4>${formatNumber(stats.total_commands_processed || 0)}</h4>
+                                </div>
+                                <i class="fas fa-terminal fa-2x"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function loadKeys() {
+            const pattern = document.getElementById('keyPattern').value || '*';
+            fetch(`/cache/keys?pattern=${encodeURIComponent(pattern)}`)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        displayKeys(data.keys);
+                        document.getElementById('keyCount').textContent = `${data.total} keys`;
+                    } else {
+                        console.error('Error loading keys:', data.error);
+                    }
+                })
+                .catch(error => console.error('Error loading keys:', error));
+        }
+
+        function displayKeys(keys) {
+            const tbody = document.getElementById('keysTableBody');
+            tbody.innerHTML = '';
+
+            if (keys.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="5" class="text-center">No keys found</td></tr>';
+                return;
+            }
+
+            keys.forEach(key => {
+                const row = `
+                    <tr>
+                        <td>
+                            <span class="cache-key">${key.key}</span>
+                        </td>
+                        <td>
+                            <span class="badge bg-secondary">${key.type}</span>
+                        </td>
+                        <td>${formatSize(key.size)}</td>
+                        <td>
+                            ${key.ttl >= 0 ? `${key.ttl}s` : '<span class="text-muted">No expiry</span>'}
+                        </td>
+                        <td>
+                            <button class="btn btn-sm btn-info" onclick="viewValue('${key.key}')">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                            <button class="btn btn-sm btn-danger" onclick="deleteKey('${key.key}')">
+                                <i class="fas fa-trash"></i>
+                            </button>
+                        </td>
+                    </tr>
+                `;
+                tbody.innerHTML += row;
+            });
+        }
+
+        function searchKeys() {
+            loadKeys();
+        }
+
+        function refreshKeys() {
+            loadKeys();
+        }
+
+        function viewValue(key) {
+            fetch(`/cache/value?key=${encodeURIComponent(key)}`)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        document.getElementById('modalKey').textContent = key;
+                        document.getElementById('modalType').textContent = data.type;
+                        
+                        let valueHtml = '';
+                        if (data.type === 'hash' && data.hashData) {
+                            valueHtml = '<pre>' + JSON.stringify(data.hashData, null, 2) + '</pre>';
+                        } else {
+                            valueHtml = '<pre>' + JSON.stringify(data.value, null, 2) + '</pre>';
+                        }
+                        
+                        document.getElementById('modalValue').innerHTML = valueHtml;
+                        currentKeyToDelete = key;
+                        
+                        new bootstrap.Modal(document.getElementById('valueModal')).show();
+                    } else {
+                        alert('Error loading value: ' + data.error);
+                    }
+                })
+                .catch(error => {
+                    console.error('Error loading value:', error);
+                    alert('Error loading value');
+                });
+        }
+
+        function deleteKey(key) {
+            if (confirm(`Are you sure you want to delete key: ${key}?`)) {
+                fetch(`/cache/key?key=${encodeURIComponent(key)}`, { method: 'DELETE' })
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            loadKeys();
+                            showAlert('Key deleted successfully', 'success');
+                        } else {
+                            showAlert('Error deleting key: ' + data.error, 'danger');
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error deleting key:', error);
+                        showAlert('Error deleting key', 'danger');
+                    });
+            }
+        }
+
+        function deleteKeyFromModal() {
+            if (currentKeyToDelete) {
+                deleteKey(currentKeyToDelete);
+                bootstrap.Modal.getInstance(document.getElementById('valueModal')).hide();
+            }
+        }
+
+        function clearCache() {
+            const pattern = document.getElementById('keyPattern').value || '*';
+            if (confirm(`Are you sure you want to clear all keys matching pattern: ${pattern}?`)) {
+                fetch(`/cache/clear?pattern=${encodeURIComponent(pattern)}`, { method: 'DELETE' })
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            loadKeys();
+                            loadStats();
+                            showAlert(`Cleared ${data.deletedCount} keys`, 'success');
+                        } else {
+                            showAlert('Error clearing cache: ' + data.error, 'danger');
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error clearing cache:', error);
+                        showAlert('Error clearing cache', 'danger');
+                    });
+            }
+        }
+
+        function formatNumber(num) {
+            if (num >= 1000000) {
+                return (num / 1000000).toFixed(1) + 'M';
+            } else if (num >= 1000) {
+                return (num / 1000).toFixed(1) + 'K';
+            }
+            return num.toString();
+        }
+
+        function formatSize(size) {
+            if (size >= 1024) {
+                return (size / 1024).toFixed(1) + ' KB';
+            }
+            return size + ' B';
+        }
+
+        function showAlert(message, type) {
+            const alertDiv = document.createElement('div');
+            alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed`;
+            alertDiv.style.top = '20px';
+            alertDiv.style.right = '20px';
+            alertDiv.style.zIndex = '9999';
+            alertDiv.innerHTML = `
+                ${message}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            `;
+            
+            document.body.appendChild(alertDiv);
+            
+            setTimeout(() => {
+                alertDiv.remove();
+            }, 5000);
+        }
+
+        // Auto-refresh stats every 30 seconds
+        setInterval(loadStats, 30000);
+    </script>
+</body>
+</html>
